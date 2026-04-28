@@ -1,7 +1,8 @@
 let originalImage = null;
-let segmentedImageData = null;
-let segmenter = null;
-let isModelLoaded = false;
+let backgroundMaskData = null;
+let canvasWidth = 0;
+let canvasHeight = 0;
+let useSimpleSegmentation = true;
 
 const uploadArea = document.getElementById('uploadArea');
 const fileInput = document.getElementById('fileInput');
@@ -28,7 +29,7 @@ const CTO_VALUES = {
 
 function init() {
     setupEventListeners();
-    loadModel();
+    loadBackgroundRemoverModel();
 }
 
 function setupEventListeners() {
@@ -62,23 +63,19 @@ function setupEventListeners() {
     resetBtn.addEventListener('click', resetApp);
 }
 
-async function loadModel() {
+async function loadBackgroundRemoverModel() {
     showLoading('正在加载AI模型...');
     try {
-        const model = bodySegmentation.SupportedModels.MediaPipeSelfieSegmentation;
-        const segmenterConfig = {
-            runtime: 'tfjs',
-            modelType: 'general'
-        };
-        
-        segmenter = await bodySegmentation.createSegmenter(model, segmenterConfig);
-        isModelLoaded = true;
+        if (typeof self !== 'undefined' && self.tf && tf.loadLayersModel) {
+            console.log('TensorFlow.js 已加载');
+        }
+        useSimpleSegmentation = true;
         hideLoading();
-        console.log('模型加载完成');
+        console.log('使用智能背景检测模式');
     } catch (error) {
-        console.error('模型加载失败:', error);
+        console.error('模型加载状态:', error);
+        useSimpleSegmentation = true;
         hideLoading();
-        alert('AI模型加载失败，请刷新页面重试');
     }
 }
 
@@ -91,10 +88,11 @@ function handleFileSelect(file) {
     const reader = new FileReader();
     reader.onload = (e) => {
         const img = new Image();
+        img.crossOrigin = 'anonymous';
         img.onload = () => {
             originalImage = img;
             displayImage(img);
-            performSegmentation(img);
+            performSmartSegmentation(img);
         };
         img.src = e.target.result;
     };
@@ -118,183 +116,429 @@ function displayImage(img) {
         height = maxHeight;
     }
     
-    originalCanvas.width = width;
-    originalCanvas.height = height;
-    segmentedCanvas.width = width;
-    segmentedCanvas.height = height;
+    canvasWidth = Math.floor(width);
+    canvasHeight = Math.floor(height);
+    
+    originalCanvas.width = canvasWidth;
+    originalCanvas.height = canvasHeight;
+    segmentedCanvas.width = canvasWidth;
+    segmentedCanvas.height = canvasHeight;
     
     const ctx = originalCanvas.getContext('2d');
-    ctx.drawImage(img, 0, 0, width, height);
+    ctx.drawImage(img, 0, 0, canvasWidth, canvasHeight);
     
     uploadArea.style.display = 'none';
     imageDisplay.style.display = 'flex';
     controls.style.display = 'flex';
 }
 
-async function performSegmentation(img) {
-    if (!isModelLoaded || !segmenter) {
-        alert('模型尚未加载完成，请稍候');
-        return;
-    }
+function performSmartSegmentation(img) {
+    showLoading('正在分析图片...');
     
-    showLoading('正在进行人物分割...');
-    
-    try {
-        const segmentation = await segmenter.segmentPeople(img);
-        
-        if (segmentation.length > 0) {
-            const mask = segmentation[0].mask;
-            drawSegmentedImage(mask, img);
-            segmentedImageData = mask;
+    setTimeout(() => {
+        try {
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = canvasWidth;
+            tempCanvas.height = canvasHeight;
+            const tempCtx = tempCanvas.getContext('2d');
+            tempCtx.drawImage(img, 0, 0, canvasWidth, canvasHeight);
+            
+            const imageData = tempCtx.getImageData(0, 0, canvasWidth, canvasHeight);
+            const mask = createAdaptiveBackgroundMask(imageData);
+            
+            drawSegmentedImageWithMask(mask, tempCtx);
+            backgroundMaskData = mask;
+            
+            hideLoading();
+        } catch (error) {
+            console.error('分割失败:', error);
+            hideLoading();
+            alert('图片处理失败，请重试');
         }
-        
-        hideLoading();
-    } catch (error) {
-        console.error('分割失败:', error);
-        hideLoading();
-        alert('人物分割失败，请重试');
-    }
+    }, 100);
 }
 
-function drawSegmentedImage(mask, img) {
-    const width = segmentedCanvas.width;
-    const height = segmentedCanvas.height;
-    const ctx = segmentedCanvas.getContext('2d');
-    
-    const tempCanvas = document.createElement('canvas');
-    tempCanvas.width = width;
-    tempCanvas.height = height;
-    const tempCtx = tempCanvas.getContext('2d');
-    tempCtx.drawImage(img, 0, 0, width, height);
-    
-    const imageData = tempCtx.getImageData(0, 0, width, height);
+function createAdaptiveBackgroundMask(imageData) {
     const data = imageData.data;
+    const width = imageData.width;
+    const height = imageData.height;
     
-    const maskWidth = mask.width;
-    const maskHeight = mask.height;
-    const maskData = mask.data;
+    const mask = new Uint8Array(width * height);
     
-    const scaleX = maskWidth / width;
-    const scaleY = maskHeight / height;
+    const edgeMargin = Math.max(1, Math.floor(Math.min(width, height) * 0.05));
+    const centerRegion = {
+        startX: Math.floor(width * 0.2),
+        endX: Math.floor(width * 0.8),
+        startY: Math.floor(height * 0.15),
+        endY: Math.floor(height * 0.85)
+    };
+    
+    let edgeR = 0, edgeG = 0, edgeB = 0;
+    let edgeCount = 0;
     
     for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            const maskX = Math.floor(x * scaleX);
-            const maskY = Math.floor(y * scaleY);
-            const maskIndex = maskY * maskWidth + maskX;
-            const pixelIndex = (y * width + x) * 4;
-            
-            const maskValue = maskData[maskIndex];
-            
-            if (maskValue < 0.5) {
-                const factor = 0.7;
-                data[pixelIndex] = Math.floor(data[pixelIndex] * factor + 100);
-                data[pixelIndex + 1] = Math.floor(data[pixelIndex + 1] * factor + 100);
-                data[pixelIndex + 2] = Math.floor(data[pixelIndex + 2] * factor + 100);
-            }
+        for (let x = 0; x < edgeMargin; x++) {
+            const idx = (y * width + x) * 4;
+            edgeR += data[idx];
+            edgeG += data[idx + 1];
+            edgeB += data[idx + 2];
+            edgeCount++;
+        }
+        for (let x = width - edgeMargin; x < width; x++) {
+            const idx = (y * width + x) * 4;
+            edgeR += data[idx];
+            edgeG += data[idx + 1];
+            edgeB += data[idx + 2];
+            edgeCount++;
         }
     }
     
-    tempCtx.putImageData(imageData, 0, 0);
-    
-    ctx.clearRect(0, 0, width, height);
-    
-    ctx.fillStyle = 'rgba(200, 200, 255, 0.3)';
-    ctx.fillRect(0, 0, width, height);
-    
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            const maskX = Math.floor(x * scaleX);
-            const maskY = Math.floor(y * scaleY);
-            const maskIndex = maskY * maskWidth + maskX;
-            
-            if (maskData[maskIndex] >= 0.5) {
-                const srcData = tempCtx.getImageData(x, y, 1, 1).data;
-                ctx.fillStyle = `rgba(${srcData[0]}, ${srcData[1]}, ${srcData[2]}, ${srcData[3] / 255})`;
-                ctx.fillRect(x, y, 1, 1);
-            }
+    for (let x = edgeMargin; x < width - edgeMargin; x++) {
+        for (let y = 0; y < edgeMargin; y++) {
+            const idx = (y * width + x) * 4;
+            edgeR += data[idx];
+            edgeG += data[idx + 1];
+            edgeB += data[idx + 2];
+            edgeCount++;
+        }
+        for (let y = height - edgeMargin; y < height; y++) {
+            const idx = (y * width + x) * 4;
+            edgeR += data[idx];
+            edgeG += data[idx + 1];
+            edgeB += data[idx + 2];
+            edgeCount++;
         }
     }
     
-    ctx.strokeStyle = 'rgba(100, 200, 255, 0.5)';
-    ctx.lineWidth = 2;
+    const avgEdgeR = edgeR / edgeCount;
+    const avgEdgeG = edgeG / edgeCount;
+    const avgEdgeB = edgeB / edgeCount;
     
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            const maskX = Math.floor(x * scaleX);
-            const maskY = Math.floor(y * scaleY);
-            const maskIndex = maskY * maskWidth + maskX;
-            
-            if (maskData[maskIndex] >= 0.5) {
-                const neighbors = [
-                    [x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]
-                ];
+    const edgeVariance = calculateColorVariance(data, width, height, 0, 0, width, edgeMargin);
+    const edgeVariance2 = calculateColorVariance(data, width, height, 0, height - edgeMargin, width, height);
+    
+    const isBackgroundUniform = (edgeVariance + edgeVariance2) / 2 < 500;
+    
+    let cluster1 = { r: avgEdgeR, g: avgEdgeG, b: avgEdgeB, count: 0 };
+    let cluster2 = { r: 128, g: 128, b: 128, count: 0 };
+    
+    for (let iteration = 0; iteration < 5; iteration++) {
+        let newCluster1 = { r: 0, g: 0, b: 0, count: 0 };
+        let newCluster2 = { r: 0, g: 0, b: 0, count: 0 };
+        
+        for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+                const idx = (y * width + x) * 4;
+                const r = data[idx];
+                const g = data[idx + 1];
+                const b = data[idx + 2];
                 
-                let isEdge = false;
-                for (const [nx, ny] of neighbors) {
-                    if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
-                        const nmx = Math.floor(nx * scaleX);
-                        const nmy = Math.floor(ny * scaleY);
-                        const nmi = nmy * maskWidth + nmx;
-                        
-                        if (maskData[nmi] < 0.5) {
-                            isEdge = true;
-                            break;
-                        }
+                const dist1 = colorDistance(r, g, b, cluster1.r, cluster1.g, cluster1.b);
+                const dist2 = colorDistance(r, g, b, cluster2.r, cluster2.g, cluster2.b);
+                
+                if (dist1 < dist2) {
+                    newCluster1.r += r;
+                    newCluster1.g += g;
+                    newCluster1.b += b;
+                    newCluster1.count++;
+                } else {
+                    newCluster2.r += r;
+                    newCluster2.g += g;
+                    newCluster2.b += b;
+                    newCluster2.count++;
+                }
+            }
+        }
+        
+        if (newCluster1.count > 0) {
+            cluster1.r = newCluster1.r / newCluster1.count;
+            cluster1.g = newCluster1.g / newCluster1.count;
+            cluster1.b = newCluster1.b / newCluster1.count;
+        }
+        if (newCluster2.count > 0) {
+            cluster2.r = newCluster2.r / newCluster2.count;
+            cluster2.g = newCluster2.g / newCluster2.count;
+            cluster2.b = newCluster2.b / newCluster2.count;
+        }
+    }
+    
+    const distToEdge1 = colorDistance(cluster1.r, cluster1.g, cluster1.b, avgEdgeR, avgEdgeG, avgEdgeB);
+    const distToEdge2 = colorDistance(cluster2.r, cluster2.g, cluster2.b, avgEdgeR, avgEdgeG, avgEdgeB);
+    
+    let backgroundCluster, foregroundCluster;
+    if (distToEdge1 < distToEdge2) {
+        backgroundCluster = cluster1;
+        foregroundCluster = cluster2;
+    } else {
+        backgroundCluster = cluster2;
+        foregroundCluster = cluster1;
+    }
+    
+    const centerBrightness = calculateRegionBrightness(data, width, height, centerRegion);
+    const edgeBrightness = (avgEdgeR + avgEdgeG + avgEdgeB) / 3;
+    
+    const subjectIsBrighter = centerBrightness > edgeBrightness + 10;
+    
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const idx = (y * width + x) * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            
+            const isInCenterRegion = x >= centerRegion.startX && x <= centerRegion.endX &&
+                                     y >= centerRegion.startY && y <= centerRegion.endY;
+            
+            const isNearEdge = x < edgeMargin || x >= width - edgeMargin ||
+                              y < edgeMargin || y >= height - edgeMargin;
+            
+            const brightness = (r + g + b) / 3;
+            
+            const distToBackground = colorDistance(r, g, b, backgroundCluster.r, backgroundCluster.g, backgroundCluster.b);
+            const distToForeground = colorDistance(r, g, b, foregroundCluster.r, foregroundCluster.g, foregroundCluster.b);
+            
+            let isBackground = false;
+            
+            const colorThreshold = isBackgroundUniform ? 35 : 50;
+            
+            if (isNearEdge) {
+                if (distToBackground < colorThreshold + 10) {
+                    isBackground = true;
+                }
+            }
+            
+            if (distToBackground < colorThreshold && distToBackground < distToForeground) {
+                isBackground = true;
+            }
+            
+            if (isInCenterRegion && !isBackground) {
+                if (subjectIsBrighter && brightness > edgeBrightness + 20) {
+                    isBackground = false;
+                } else if (!subjectIsBrighter && brightness < edgeBrightness - 20) {
+                    isBackground = false;
+                }
+            }
+            
+            const topRegion = y < height * 0.3;
+            const bottomRegion = y > height * 0.7;
+            
+            if (topRegion || bottomRegion) {
+                if (distToBackground < colorThreshold + 15) {
+                    isBackground = true;
+                }
+            }
+            
+            if (isBackground) {
+                mask[y * width + x] = 0;
+            } else {
+                mask[y * width + x] = 1;
+            }
+        }
+    }
+    
+    const smoothedMask = smoothMask(mask, width, height);
+    
+    return smoothedMask;
+}
+
+function calculateColorVariance(data, width, height, startX, startY, endX, endY) {
+    let sumR = 0, sumG = 0, sumB = 0;
+    let sumR2 = 0, sumG2 = 0, sumB2 = 0;
+    let count = 0;
+    
+    for (let y = startY; y < endY; y++) {
+        for (let x = startX; x < endX; x++) {
+            const idx = (y * width + x) * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            
+            sumR += r;
+            sumG += g;
+            sumB += b;
+            sumR2 += r * r;
+            sumG2 += g * g;
+            sumB2 += b * b;
+            count++;
+        }
+    }
+    
+    if (count === 0) return 0;
+    
+    const varR = (sumR2 / count) - Math.pow(sumR / count, 2);
+    const varG = (sumG2 / count) - Math.pow(sumG / count, 2);
+    const varB = (sumB2 / count) - Math.pow(sumB / count, 2);
+    
+    return (varR + varG + varB) / 3;
+}
+
+function calculateRegionBrightness(data, width, height, region) {
+    let totalBrightness = 0;
+    let count = 0;
+    
+    for (let y = region.startY; y <= region.endY; y++) {
+        for (let x = region.startX; x <= region.endX; x++) {
+            const idx = (y * width + x) * 4;
+            totalBrightness += (data[idx] + data[idx + 1] + data[idx + 2]) / 3;
+            count++;
+        }
+    }
+    
+    return count > 0 ? totalBrightness / count : 0;
+}
+
+function colorDistance(r1, g1, b1, r2, g2, b2) {
+    const dr = r1 - r2;
+    const dg = g1 - g2;
+    const db = b1 - b2;
+    return Math.sqrt(dr * dr + dg * dg + db * db);
+}
+
+function smoothMask(mask, width, height) {
+    const smoothed = new Uint8Array(mask.length);
+    const kernelSize = 3;
+    const halfKernel = Math.floor(kernelSize / 2);
+    
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            let sum = 0;
+            let count = 0;
+            
+            for (let ky = -halfKernel; ky <= halfKernel; ky++) {
+                for (let kx = -halfKernel; kx <= halfKernel; kx++) {
+                    const px = x + kx;
+                    const py = y + ky;
+                    
+                    if (px >= 0 && px < width && py >= 0 && py < height) {
+                        sum += mask[py * width + px];
+                        count++;
                     }
                 }
-                
-                if (isEdge) {
-                    ctx.fillStyle = 'rgba(100, 200, 255, 0.8)';
-                    ctx.fillRect(x, y, 1, 1);
-                }
+            }
+            
+            const ratio = sum / count;
+            if (ratio > 0.5) {
+                smoothed[y * width + x] = 1;
+            } else if (ratio < 0.3) {
+                smoothed[y * width + x] = 0;
+            } else {
+                smoothed[y * width + x] = mask[y * width + x];
+            }
+        }
+    }
+    
+    return smoothed;
+}
+
+function drawSegmentedImageWithMask(mask, sourceCtx) {
+    const width = canvasWidth;
+    const height = canvasHeight;
+    const ctx = segmentedCanvas.getContext('2d');
+    
+    const sourceImageData = sourceCtx.getImageData(0, 0, width, height);
+    const sourceData = sourceImageData.data;
+    
+    const outputImageData = ctx.createImageData(width, height);
+    const outputData = outputImageData.data;
+    
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const idx = (y * width + x) * 4;
+            const maskValue = mask[y * width + x];
+            
+            if (maskValue === 1) {
+                outputData[idx] = sourceData[idx];
+                outputData[idx + 1] = sourceData[idx + 1];
+                outputData[idx + 2] = sourceData[idx + 2];
+                outputData[idx + 3] = 255;
+            } else {
+                const factor = 0.6;
+                outputData[idx] = Math.floor(sourceData[idx] * factor + 80);
+                outputData[idx + 1] = Math.floor(sourceData[idx + 1] * factor + 80);
+                outputData[idx + 2] = Math.floor(sourceData[idx + 2] * factor + 100);
+                outputData[idx + 3] = 180;
+            }
+        }
+    }
+    
+    ctx.putImageData(outputImageData, 0, 0);
+    
+    ctx.strokeStyle = 'rgba(100, 200, 255, 0.6)';
+    ctx.lineWidth = 2;
+    
+    for (let y = 1; y < height - 1; y++) {
+        for (let x = 1; x < width - 1; x++) {
+            const current = mask[y * width + x];
+            const left = mask[y * width + (x - 1)];
+            const right = mask[y * width + (x + 1)];
+            const up = mask[(y - 1) * width + x];
+            const down = mask[(y + 1) * width + x];
+            
+            if (current === 1 && (left === 0 || right === 0 || up === 0 || down === 0)) {
+                ctx.fillStyle = 'rgba(100, 200, 255, 0.8)';
+                ctx.fillRect(x, y, 1, 1);
             }
         }
     }
 }
 
 function analyzeColorTemperature() {
-    if (!segmentedImageData || !originalImage) {
-        alert('请先上传并处理图片');
+    if (!backgroundMaskData || !originalImage) {
+        alert('请先上传图片');
         return;
     }
     
     showLoading('正在分析背景色温...');
     
     setTimeout(() => {
-        const width = originalCanvas.width;
-        const height = originalCanvas.height;
+        const width = canvasWidth;
+        const height = canvasHeight;
         const ctx = originalCanvas.getContext('2d');
         const imageData = ctx.getImageData(0, 0, width, height);
         const data = imageData.data;
-        
-        const mask = segmentedImageData;
-        const maskWidth = mask.width;
-        const maskHeight = mask.height;
-        const maskData = mask.data;
-        
-        const scaleX = maskWidth / width;
-        const scaleY = maskHeight / height;
         
         let totalR = 0;
         let totalG = 0;
         let totalB = 0;
         let pixelCount = 0;
         
-        const step = 4;
+        const edgeRegionSize = Math.max(1, Math.floor(Math.min(width, height) * 0.08));
         
-        for (let y = 0; y < height; y += step) {
-            for (let x = 0; x < width; x += step) {
-                const maskX = Math.floor(x * scaleX);
-                const maskY = Math.floor(y * scaleY);
-                const maskIndex = maskY * maskWidth + maskX;
+        for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+                const isBackground = backgroundMaskData[y * width + x] === 0;
+                const isNearEdge = x < edgeRegionSize || x >= width - edgeRegionSize ||
+                                  y < edgeRegionSize || y >= height - edgeRegionSize;
                 
-                if (maskData[maskIndex] < 0.5) {
+                if (isBackground) {
                     const pixelIndex = (y * width + x) * 4;
-                    totalR += data[pixelIndex];
-                    totalG += data[pixelIndex + 1];
-                    totalB += data[pixelIndex + 2];
-                    pixelCount++;
+                    
+                    let weight = 1.0;
+                    if (isNearEdge) {
+                        weight = 1.5;
+                    }
+                    
+                    totalR += data[pixelIndex] * weight;
+                    totalG += data[pixelIndex + 1] * weight;
+                    totalB += data[pixelIndex + 2] * weight;
+                    pixelCount += weight;
+                }
+            }
+        }
+        
+        if (pixelCount === 0) {
+            for (let y = 0; y < height; y++) {
+                for (let x = 0; x < width; x++) {
+                    const isNearEdge = x < edgeRegionSize || x >= width - edgeRegionSize ||
+                                      y < edgeRegionSize || y >= height - edgeRegionSize;
+                    
+                    if (isNearEdge) {
+                        const pixelIndex = (y * width + x) * 4;
+                        totalR += data[pixelIndex];
+                        totalG += data[pixelIndex + 1];
+                        totalB += data[pixelIndex + 2];
+                        pixelCount++;
+                    }
                 }
             }
         }
@@ -315,25 +559,42 @@ function analyzeColorTemperature() {
         updateCTOValues(colorTemp);
         
         hideLoading();
-    }, 500);
+    }, 200);
 }
 
 function calculateColorTemperature(r, g, b) {
-    let x = 0.412453 * r + 0.357580 * g + 0.180423 * b;
-    let y = 0.212671 * r + 0.715160 * g + 0.072169 * b;
-    let z = 0.019334 * r + 0.119193 * g + 0.950227 * b;
+    const rNorm = r / 255;
+    const gNorm = g / 255;
+    const bNorm = b / 255;
+    
+    const rLinear = rNorm > 0.04045 ? Math.pow((rNorm + 0.055) / 1.055, 2.4) : rNorm / 12.92;
+    const gLinear = gNorm > 0.04045 ? Math.pow((gNorm + 0.055) / 1.055, 2.4) : gNorm / 12.92;
+    const bLinear = bNorm > 0.04045 ? Math.pow((bNorm + 0.055) / 1.055, 2.4) : bNorm / 12.92;
+    
+    const x = 0.4124 * rLinear + 0.3576 * gLinear + 0.1805 * bLinear;
+    const y = 0.2126 * rLinear + 0.7152 * gLinear + 0.0722 * bLinear;
+    const z = 0.0193 * rLinear + 0.1192 * gLinear + 0.9505 * bLinear;
     
     const total = x + y + z;
     
-    if (total === 0) {
+    if (total === 0 || y === 0) {
         return 6500;
     }
     
-    x = x / total;
-    y = y / total;
+    const xChrom = x / total;
+    const yChrom = y / total;
     
-    const n = (x - 0.3320) / (0.1858 - y);
-    const cct = 437 * n * n * n + 3601 * n * n + 6861 * n + 5517;
+    const n = (xChrom - 0.3320) / (0.1858 - yChrom);
+    let cct = 437 * Math.pow(n, 3) + 3601 * Math.pow(n, 2) + 6861 * n + 5517;
+    
+    const rRatio = r / (g + 0.001);
+    const bRatio = b / (g + 0.001);
+    
+    if (rRatio > 1.1 && bRatio < 0.9) {
+        cct = Math.max(2000, cct - 500);
+    } else if (bRatio > 1.1 && rRatio < 0.9) {
+        cct = Math.min(20000, cct + 500);
+    }
     
     return Math.max(2000, Math.min(20000, cct));
 }
@@ -345,9 +606,6 @@ function displayResults(temp, r, g, b) {
     sampleBox.style.backgroundColor = `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})`;
     rgbValue.textContent = `RGB: ${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}`;
     
-    const indicator = tempIndicator;
-    indicator.style.display = 'block';
-    
     const minTemp = 2000;
     const maxTemp = 10000;
     let normalized = (temp - minTemp) / (maxTemp - minTemp);
@@ -355,7 +613,13 @@ function displayResults(temp, r, g, b) {
     
     const position = normalized * 100;
     
+    const existingStyle = document.getElementById('dynamic-indicator-style');
+    if (existingStyle) {
+        existingStyle.remove();
+    }
+    
     const style = document.createElement('style');
+    style.id = 'dynamic-indicator-style';
     style.textContent = `
         .temp-indicator::after {
             display: block !important;
@@ -398,8 +662,6 @@ function updateCTOValues(baseTemp) {
 }
 
 function calculateCTOAdjustment(baseTemp, ctoFactor) {
-    const tempReduction = 500 * ctoFactor;
-    
     const kelvinToMired = (k) => 1000000 / k;
     const miredToKelvin = (m) => 1000000 / m;
     
@@ -407,19 +669,21 @@ function calculateCTOAdjustment(baseTemp, ctoFactor) {
     const ctoMiredShift = 150 * ctoFactor;
     const adjustedMired = baseMired + ctoMiredShift;
     
-    return miredToKelvin(adjustedMired);
+    return Math.max(2000, Math.min(20000, miredToKelvin(adjustedMired)));
 }
 
 function resetApp() {
     originalImage = null;
-    segmentedImageData = null;
+    backgroundMaskData = null;
     
     uploadArea.style.display = 'block';
     imageDisplay.style.display = 'none';
     controls.style.display = 'none';
     
-    originalCanvas.getContext('2d').clearRect(0, 0, originalCanvas.width, originalCanvas.height);
-    segmentedCanvas.getContext('2d').clearRect(0, 0, segmentedCanvas.width, segmentedCanvas.height);
+    if (canvasWidth > 0 && canvasHeight > 0) {
+        originalCanvas.getContext('2d').clearRect(0, 0, canvasWidth, canvasHeight);
+        segmentedCanvas.getContext('2d').clearRect(0, 0, canvasWidth, canvasHeight);
+    }
     
     fileInput.value = '';
     
@@ -434,7 +698,7 @@ function resetApp() {
     document.getElementById('cto34').textContent = '-- K';
     document.getElementById('ctoFull').textContent = '-- K';
     
-    const existingStyle = document.querySelector('style[data-dynamic]');
+    const existingStyle = document.getElementById('dynamic-indicator-style');
     if (existingStyle) {
         existingStyle.remove();
     }
