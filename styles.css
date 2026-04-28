@@ -259,14 +259,14 @@ canvas {
 .cto-list {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
 }
 
 .cto-item {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 12px 15px;
+    padding: 10px 12px;
     background: rgba(0, 0, 0, 0.2);
     border-radius: 8px;
     transition: all 0.3s ease;
@@ -279,18 +279,50 @@ canvas {
 .cto-label {
     font-weight: 500;
     color: #e0e0e0;
+    flex: 1;
+}
+
+.cto-mired {
+    font-size: 0.75rem;
+    color: #888;
+    flex: 1;
+    text-align: center;
 }
 
 .cto-temp {
     color: #ff9f43;
     font-weight: 600;
+    flex: 1;
+    text-align: right;
+}
+
+.recommendation-box {
+    background: linear-gradient(135deg, rgba(100, 200, 255, 0.2), rgba(139, 92, 246, 0.2));
+    border: 1px solid rgba(100, 200, 255, 0.3);
+    border-radius: 10px;
+    padding: 15px;
+    margin-bottom: 15px;
+    text-align: center;
+}
+
+.rec-label {
+    font-size: 0.85rem;
+    color: #a0a0a0;
+    margin-bottom: 5px;
+}
+
+.rec-value {
+    font-size: 1.3rem;
+    font-weight: 700;
+    color: #64c8ff;
 }
 
 .cto-note {
     margin-top: 15px;
-    font-size: 0.85rem;
+    font-size: 0.8rem;
     color: #707070;
     text-align: center;
+    line-height: 1.4;
 }
 
 .temp-scale h3 {

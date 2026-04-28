@@ -20,11 +20,21 @@ const sampleBox = document.getElementById('sampleBox');
 const rgbValue = document.getElementById('rgbValue');
 
 const CTO_VALUES = {
-    '1/8': 0.125,
-    '1/4': 0.25,
-    '1/2': 0.5,
-    '3/4': 0.75,
-    'Full': 1.0
+    '1/8': 24,
+    '1/4': 49,
+    '1/2': 101,
+    '3/4': 142,
+    'Full': 159
+};
+
+const STANDARD_TEMPERATURES = {
+    'TUNGSTEN_3200K': 3200,
+    'TUNGSTEN_3400K': 3400,
+    'DAYLIGHT_5500K': 5500,
+    'DAYLIGHT_5600K': 5600,
+    'FLASH_6000K': 6000,
+    'OVERCAST_7000K': 7000,
+    'SHADE_8000K': 8000
 };
 
 function init() {
@@ -629,6 +639,18 @@ function displayResults(temp, r, g, b) {
     document.head.appendChild(style);
     
     updateTempColor(temp);
+    
+    showRecommendedFilter(temp);
+}
+
+function showRecommendedFilter(baseTemp) {
+    const recommendationBox = document.getElementById('recommendationBox');
+    const recommendedFilterEl = document.getElementById('recommendedFilter');
+    
+    const recommendedFilter = getRecommendedFilter(baseTemp, 5500);
+    
+    recommendationBox.style.display = 'block';
+    recommendedFilterEl.textContent = recommendedFilter;
 }
 
 function updateTempColor(temp) {
@@ -655,21 +677,46 @@ function updateCTOValues(baseTemp) {
         'Full': document.getElementById('ctoFull')
     };
     
-    Object.entries(CTO_VALUES).forEach(([label, factor]) => {
-        const adjustedTemp = calculateCTOAdjustment(baseTemp, factor);
+    Object.entries(CTO_VALUES).forEach(([label, miredShift]) => {
+        const adjustedTemp = calculateCTOAdjustment(baseTemp, miredShift);
         ctoElements[label].textContent = `${Math.round(adjustedTemp).toLocaleString()} K`;
     });
 }
 
-function calculateCTOAdjustment(baseTemp, ctoFactor) {
+function calculateCTOAdjustment(baseTemp, miredShift) {
     const kelvinToMired = (k) => 1000000 / k;
     const miredToKelvin = (m) => 1000000 / m;
     
     const baseMired = kelvinToMired(baseTemp);
-    const ctoMiredShift = 150 * ctoFactor;
-    const adjustedMired = baseMired + ctoMiredShift;
+    const adjustedMired = baseMired + miredShift;
     
     return Math.max(2000, Math.min(20000, miredToKelvin(adjustedMired)));
+}
+
+function getRecommendedFilter(baseTemp, targetTemp = 5500) {
+    const kelvinToMired = (k) => 1000000 / k;
+    
+    const baseMired = kelvinToMired(baseTemp);
+    const targetMired = kelvinToMired(targetTemp);
+    
+    const requiredShift = targetMired - baseMired;
+    
+    let recommendedFilter = 'None';
+    let closestDiff = Infinity;
+    
+    if (requiredShift > 0) {
+        Object.entries(CTO_VALUES).forEach(([label, miredShift]) => {
+            const diff = Math.abs(miredShift - requiredShift);
+            if (diff < closestDiff) {
+                closestDiff = diff;
+                recommendedFilter = label + ' CTO';
+            }
+        });
+    } else if (requiredShift < 0) {
+        recommendedFilter = '需要 CTB 色片';
+    }
+    
+    return recommendedFilter;
 }
 
 function resetApp() {

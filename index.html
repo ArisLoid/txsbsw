@@ -65,29 +65,40 @@
 
                 <div class="cto-panel" id="ctoPanel">
                     <h3>CTO 色片对应关系</h3>
+                    
+                    <div class="recommendation-box" id="recommendationBox" style="display: none;">
+                        <p class="rec-label">推荐色片 (目标: 5500K)</p>
+                        <p class="rec-value" id="recommendedFilter">--</p>
+                    </div>
+                    
                     <div class="cto-list" id="ctoList">
                         <div class="cto-item">
                             <span class="cto-label">1/8 CTO</span>
+                            <span class="cto-mired">(+24 mired)</span>
                             <span class="cto-temp" id="cto18">-- K</span>
                         </div>
                         <div class="cto-item">
                             <span class="cto-label">1/4 CTO</span>
+                            <span class="cto-mired">(+49 mired)</span>
                             <span class="cto-temp" id="cto14">-- K</span>
                         </div>
                         <div class="cto-item">
                             <span class="cto-label">1/2 CTO</span>
+                            <span class="cto-mired">(+101 mired)</span>
                             <span class="cto-temp" id="cto12">-- K</span>
                         </div>
                         <div class="cto-item">
                             <span class="cto-label">3/4 CTO</span>
+                            <span class="cto-mired">(+142 mired)</span>
                             <span class="cto-temp" id="cto34">-- K</span>
                         </div>
                         <div class="cto-item">
                             <span class="cto-label">Full CTO</span>
+                            <span class="cto-mired">(+159 mired)</span>
                             <span class="cto-temp" id="ctoFull">-- K</span>
                         </div>
                     </div>
-                    <p class="cto-note">CTO (Color Temperature Orange) 色片用于降低色温，使光线更暖</p>
+                    <p class="cto-note">CTO (Color Temperature Orange) 色片用于降低色温（增加 mired 值），使光线更暖。<br>数值基于 Lee Filters 标准：Full CTO ≈ +159 mired</p>
                 </div>
 
                 <div class="temp-scale" id="tempScale">
