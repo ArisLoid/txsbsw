@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>照片人物分离与色温分析</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>照片人物分离与色温分析工具</h1>
+            <p>上传照片，分离人物主体与背景，分析背景色温</p>
+        </header>
+
+        <div class="main-content">
+            <div class="left-panel">
+                <div class="upload-section">
+                    <div class="upload-area" id="uploadArea">
+                        <input type="file" id="fileInput" accept="image/*" hidden>
+                        <div class="upload-text">
+                            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                <polyline points="17 8 12 3 7 8"></polyline>
+                                <line x1="12" y1="3" x2="12" y2="15"></line>
+                            </svg>
+                            <p>点击或拖拽上传照片</p>
+                            <span>支持 JPG、PNG、WebP 格式</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="image-display" id="imageDisplay" style="display: none;">
+                    <div class="image-container">
+                        <h3>原始图片</h3>
+                        <canvas id="originalCanvas"></canvas>
+                    </div>
+                    <div class="image-container">
+                        <h3>分离结果</h3>
+                        <canvas id="segmentedCanvas"></canvas>
+                    </div>
+                </div>
+
+                <div class="controls" id="controls" style="display: none;">
+                    <button id="analyzeBtn" class="btn primary">分析背景色温</button>
+                    <button id="resetBtn" class="btn secondary">重新上传</button>
+                </div>
+            </div>
+
+            <div class="right-panel">
+                <div class="result-panel" id="resultPanel">
+                    <h3>色温分析结果</h3>
+                    <div class="color-temp-result" id="colorTempResult">
+                        <p class="temp-label">背景色温</p>
+                        <p class="temp-value" id="tempValue">-- K</p>
+                        <div class="temp-indicator" id="tempIndicator"></div>
+                    </div>
+
+                    <div class="color-sample" id="colorSample">
+                        <p>背景平均颜色</p>
+                        <div class="sample-box" id="sampleBox"></div>
+                        <p class="rgb-value" id="rgbValue">RGB: --</p>
+                    </div>
+                </div>
+
+                <div class="cto-panel" id="ctoPanel">
+                    <h3>CTO 色片对应关系</h3>
+                    
+                    <div class="recommendation-box" id="recommendationBox" style="display: none;">
+                        <p class="rec-label">推荐色片 (目标: 5500K)</p>
+                        <p class="rec-value" id="recommendedFilter">--</p>
+                    </div>
+                    
+                    <div class="cto-list" id="ctoList">
+                        <div class="cto-item">
+                            <span class="cto-label">1/8 CTO</span>
+                            <span class="cto-mired">(+24 mired)</span>
+                            <span class="cto-temp" id="cto18">-- K</span>
+                        </div>
+                        <div class="cto-item">
+                            <span class="cto-label">1/4 CTO</span>
+                            <span class="cto-mired">(+49 mired)</span>
+                            <span class="cto-temp" id="cto14">-- K</span>
+                        </div>
+                        <div class="cto-item">
+                            <span class="cto-label">1/2 CTO</span>
+                            <span class="cto-mired">(+101 mired)</span>
+                            <span class="cto-temp" id="cto12">-- K</span>
+                        </div>
+                        <div class="cto-item">
+                            <span class="cto-label">3/4 CTO</span>
+                            <span class="cto-mired">(+142 mired)</span>
+                            <span class="cto-temp" id="cto34">-- K</span>
+                        </div>
+                        <div class="cto-item">
+                            <span class="cto-label">Full CTO</span>
+                            <span class="cto-mired">(+159 mired)</span>
+                            <span class="cto-temp" id="ctoFull">-- K</span>
+                        </div>
+                    </div>
+                    <p class="cto-note">CTO (Color Temperature Orange) 色片用于降低色温（增加 mired 值），使光线更暖。<br>数值基于 Lee Filters 标准：Full CTO ≈ +159 mired</p>
+                </div>
+
+                <div class="temp-scale" id="tempScale">
+                    <h3>色温参考范围</h3>
+                    <div class="scale-bar">
+                        <div class="scale-segment cool" style="flex: 1;"></div>
+                        <div class="scale-segment neutral" style="flex: 1;"></div>
+                        <div class="scale-segment warm" style="flex: 1;"></div>
+                    </div>
+                    <div class="scale-labels">
+                        <span>2000K</span>
+                        <span>5500K</span>
+                        <span>10000K</span>
+                    </div>
+                    <div class="scale-descriptions">
+                        <span>暖光 (烛光/钨丝灯)</span>
+                        <span>日光</span>
+                        <span>冷光 (阴天/阴影)</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="loading-overlay" id="loadingOverlay" style="display: none;">
+            <div class="loading-spinner"></div>
+            <p id="loadingText">处理中...</p>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.14.0/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/body-segmentation@1.0.2/dist/body-segmentation.min.js"></script>
+    <script src="script.js"></script>
+</body>
+</html>
